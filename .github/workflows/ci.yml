@@ -18,6 +18,18 @@ on:
 permissions:
   contents: read
 
+# Concorrência: um push novo no MESMO PR cancela o run anterior do mesmo grupo.
+# Sem isto, cada update de PR disparava de novo a matriz inteira (4 versões de
+# Python × test + migrations + docker-build) enquanto o run antigo seguia até o
+# fim — minutos de runner gastos validando um commit que já não é o HEAD da
+# branch, e dois runs concorrentes do mesmo PR disputando o status check que o
+# branch protection lê. `cancel-in-progress` é restrito a `pull_request` de
+# propósito: um run em `main` ou numa tag `v*` nunca é cancelado no meio, então
+# o `publish` da imagem não pode ser interrompido depois de começar o push.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   compose-config:
     # O `docker-compose.yml` era o único arquivo de infra que nenhum gate lia:
@@ -36,6 +48,11 @@ jobs:
     # README (`cp .env.example .env`) em vez de rodar num clone sem `.env`:
     # valida exatamente a interpolação do arquivo que o usuário vai usar.
     runs-on: ubuntu-latest
+    # Teto de cada job: o default do GitHub é 6h. Sem teto explícito, um `pip
+    # install`/`docker build` travado em rede (registry ou PyPI que aceita a
+    # conexão e não responde) segura o runner — e o PR — por horas, quando o
+    # job saudável termina em poucos minutos.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Prepare .env (passo documentado no README)
@@ -45,6 +62,9 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # 4 versões de Python, cada uma instalando deps + pytest com cobertura: o
+    # job saudável roda em ~3 min. O teto existe para o caso travado.
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
@@ -88,6 +108,7 @@ jobs:
     # fora do ar. Aqui as migrations sobem E descem contra um Postgres real,
     # como o job `migrations` do evaluation-framework já faz.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16
@@ -130,6 +151,9 @@ jobs:
     # publicar a release — com a tag já criada. Construir a cada push/PR fecha
     # esse buraco no mesmo lugar onde os outros erros de build aparecem.
     runs-on: ubuntu-latest
+    # Build completo (stage da UI com `npm ci` + build + Trivy) — mais caro que
+    # os jobs Python, por isso o teto é maior. Ainda muito abaixo do default de 6h.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -166,6 +190,7 @@ jobs:
     needs: [test, migrations, docker-build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
