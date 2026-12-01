@@ -167,6 +167,48 @@ async def _validation_exception_handler(_request: Request, exc: Exception) -> JS
     return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": error_body})
 
 
+async def _internal_error_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Unhandled exception -> 500 no MESMO envelope de erro do resto da API.
+
+    Toda resposta de erro desta API fala `{"error": {"type", "message",
+    "request_id"}}` (ver `_openai_style_exception_handler`), mas só o que era
+    `HTTPException`/`RequestValidationError` passava por um handler. Uma falha
+    NÃO prevista (banco fora no `get_key_by_hash`, bug de programação, o pool
+    de conexões esgotado) saía com o 500 cru do Starlette: corpo `text/plain`
+    ("Internal Server Error") — que um cliente OpenAI-compatible não consegue
+    parsear, então o SDK cuspia um erro de desserialização em vez do 500 — e,
+    com `debug` ligado em qualquer camada, podia carregar a mensagem da
+    exceção.
+
+    Aqui o corpo é json e a mensagem é fixa: o detalhe (que pode conter string
+    de conexão, caminho de arquivo, query SQL) fica SÓ no log, correlacionável
+    pelo `request_id` que também vai na resposta. O exception handler do
+    Starlette re-levanta a exceção depois de responder, então o traceback não
+    se perde no log do servidor.
+
+    O `request_id` vem do contextvar quando ainda está bound; no caminho de
+    exceção os middlewares já desenrolaram e limparam o contexto (ver
+    `_request_id_middleware`), então o fallback é o header do cliente (mesmo
+    `_safe_request_id`, que gera um uuid se ele não servir) — o id devolvido é
+    sempre o mesmo gravado na linha de log daqui.
+    """
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    if not request_id:
+        request_id = _safe_request_id(request.headers.get(REQUEST_ID_HEADER))
+    logger.error("unhandled_exception", request_id=request_id, error=repr(exc), exc_info=exc)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "error": {
+                "message": "Internal server error",
+                "type": "internal_error",
+                "request_id": str(request_id),
+            }
+        },
+        headers={REQUEST_ID_HEADER: str(request_id)},
+    )
+
+
 def create_app() -> FastAPI:
     """Build the FastAPI application with all routers and the lifespan handler."""
     # `ENVIRONMENT` existia no Settings e não era lido em lugar nenhum: subir
@@ -190,6 +232,10 @@ def create_app() -> FastAPI:
     app.middleware("http")(_security_headers_middleware)
     app.add_exception_handler(HTTPException, _openai_style_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
+    # Qualquer exceção NÃO prevista: 500 no mesmo envelope JSON (ver
+    # `_internal_error_exception_handler`). Sem isto, o 500 saía como
+    # `text/plain` do Starlette, quebrando o contrato de erro da API.
+    app.add_exception_handler(Exception, _internal_error_exception_handler)
     app.include_router(chat.router)
     app.include_router(health.router)
     app.include_router(models.router)
