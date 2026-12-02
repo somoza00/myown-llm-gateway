@@ -189,6 +189,10 @@ could mint an uncapped key for itself or revoke another tenant's key. With
 `ADMIN_API_KEY` unset, those routes answer `403` and key management stays
 CLI-only, which is the default and the way a deploy bootstraps its first key.
 
+`GET /api/keys` follows the same visibility rule as `/api/logs`: a virtual key
+sees only its own row (`scope: "own"`), while the whole tenant list — client
+names, spend caps, expiry dates — requires `ADMIN_API_KEY` (`scope: "all"`).
+
 `PATCH /api/keys/{id}` edits a key in place instead of revoking and reissuing
 it: `spend_limit_usd` (new cap, `null` removes it), `expires_in_days` (renew
 from now, `null` removes the expiry) and `is_active` (`false` suspends without

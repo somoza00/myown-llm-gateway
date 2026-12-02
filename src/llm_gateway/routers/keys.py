@@ -11,8 +11,9 @@ import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 
 from llm_gateway.core.config import get_settings
@@ -79,6 +80,32 @@ async def require_admin_key(authorization: str | None = Header(default=None)) ->
         )
 
 
+async def keys_scope(request: Request) -> int | None:
+    """Devolve o id da chave virtual do chamador, ou None quando é o operador.
+
+    `GET /api/keys` aceitava QUALQUER chave virtual e devolvia o cadastro
+    inteiro: id, nome do cliente, teto de gasto, estado e data de expiração de
+    TODAS as chaves. Uma chave emitida para um cliente (e que ele guarda no
+    próprio código) enxergava a carteira de clientes do operador — quem é
+    cliente, quanto cada um pode gastar, quem foi desativado e até quando cada
+    credencial vale. É o mesmo vazamento cross-tenant que o `/api/logs` já
+    tinha e que passou a ser escopado por chave (ver `logs_scope`).
+
+    Aqui a chave virtual continua autenticando (o painel segue funcionando com a
+    chave que ele já usa), mas só vê o PRÓPRIO registro. A visão completa exige
+    `ADMIN_API_KEY` no mesmo header `Authorization: Bearer` — o mesmo segredo que
+    já protege criar/editar/revogar chaves (ver `require_admin_key`).
+    """
+    admin_key = get_settings().ADMIN_API_KEY
+    if admin_key:
+        presented = _presented_bearer(request.headers.get("Authorization"))
+        if presented and hmac.compare_digest(
+            presented.encode("utf-8"), admin_key.encode("utf-8")
+        ):
+            return None
+    return await authenticate_request(request)
+
+
 class KeyCreate(BaseModel):
     """Body do POST /api/keys."""
 
@@ -143,14 +170,28 @@ def _summary(key: ApiKey) -> KeySummary:
     )
 
 
-@router.get("/keys", response_model=dict[str, list[KeySummary]])
-async def get_keys(_virtual_key_id: int = Depends(authenticate_request)) -> dict[str, object]:
+class KeyList(BaseModel):
+    """Resposta do GET /api/keys: chaves sem segredo + qual visão foi aplicada."""
+
+    scope: Literal["all", "own"]
+    keys: list[KeySummary]
+
+
+@router.get("/keys", response_model=KeyList)
+async def get_keys(
+    virtual_key_id: int | None = Depends(keys_scope),
+) -> KeyList:
     """Lista as chaves virtuais (id, cliente, ativa, teto, datas) — sem o hash.
 
-    Requer autenticação por chave virtual, como `/api/logs` e `/api/usage/spend`.
+    Autenticação: chave virtual (Bearer) ou `ADMIN_API_KEY`. A chave virtual vê
+    só o próprio registro; o operador (`ADMIN_API_KEY`) vê todas — o campo
+    `scope` na resposta (`own`/`all`) diz qual visão foi aplicada.
     """
-    keys = await list_keys()
-    return {"keys": [_summary(key) for key in keys]}
+    keys = await list_keys(virtual_key_id)
+    return KeyList(
+        scope="all" if virtual_key_id is None else "own",
+        keys=[_summary(key) for key in keys],
+    )
 
 
 @router.post("/keys", status_code=status.HTTP_201_CREATED, response_model=KeyCreated)

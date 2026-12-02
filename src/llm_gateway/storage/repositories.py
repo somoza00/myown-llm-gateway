@@ -139,10 +139,13 @@ async def count_usage_logs(
         return int(result.scalar_one())
 
 
-async def list_keys() -> list[ApiKey]:
-    """Return every API key, oldest first."""
+async def list_keys(virtual_key_id: int | None = None) -> list[ApiKey]:
+    """Return API keys, oldest first; `virtual_key_id` limits it to that single key."""
     async with async_session_factory() as session:
-        result = await session.execute(select(ApiKey).order_by(ApiKey.id))
+        stmt = select(ApiKey).order_by(ApiKey.id)
+        if virtual_key_id is not None:
+            stmt = stmt.where(ApiKey.id == virtual_key_id)
+        result = await session.execute(stmt)
         return list(result.scalars().all())
 
 
