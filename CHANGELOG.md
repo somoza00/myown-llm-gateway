@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loga a exceção (`usage_persist_failed` / `usage_task_failed`).
 
 ### Security
+- `GET /api/keys` passou a ser escopado por chave, como o `/api/logs`: a chave
+  virtual vê só o próprio registro (`scope: "own"`); a lista completa de
+  tenants (id, nome do cliente, teto de gasto, estado e expiração de TODAS as
+  chaves) exige `ADMIN_API_KEY` (`scope: "all"`). Antes, qualquer chave de
+  cliente — a credencial que ele guarda no próprio código — recebia o cadastro
+  inteiro do operador, expondo carteira de clientes, orçamentos e prazos.
 - `GET /api/logs` passou a ser escopado por chave: uma chave virtual vê só as
   próprias requisições (antes via as de todos os clientes — modelo, tokens,
   custo, latência e erro). A visão completa exige `ADMIN_API_KEY` no header

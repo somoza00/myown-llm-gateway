@@ -593,14 +593,39 @@ async def test_usage_spend_requires_auth(client) -> None:
 
 async def test_keys_endpoint_lists_keys_without_hashes(client, api_key) -> None:
     """GET /api/keys lista as chaves virtuais, sem expor o hash da chave."""
-    resp = await client.get("/api/keys", headers=AUTH)
+    resp = await client.get("/api/keys", headers=ADMIN_AUTH)
     assert resp.status_code == 200, resp.text
-    keys = resp.json()["keys"]
+    body = resp.json()
+    assert body["scope"] == "all"
+    keys = body["keys"]
     mine = next(k for k in keys if k["id"] == api_key)
     assert mine["client_name"] == "test-client"
     assert mine["is_active"] is True
     assert "hashed_key" not in mine
     assert "hash" not in resp.text
+
+
+async def test_keys_endpoint_scopes_virtual_key_to_own_row(client, api_key) -> None:
+    """Chave virtual vê só o próprio registro; a visão completa exige ADMIN_API_KEY.
+
+    Antes, qualquer chave virtual recebia o cadastro inteiro (id, cliente, teto
+    de gasto, estado e expiração de TODAS as chaves) — um cliente enxergava a
+    carteira de clientes do operador. Mesmo escopo que o `/api/logs` já aplica.
+    """
+    other = (
+        await client.post("/api/keys", headers=ADMIN_AUTH, json={"client_name": "outro-tenant"})
+    ).json()
+
+    own = await client.get("/api/keys", headers=AUTH)
+    assert own.status_code == 200, own.text
+    body = own.json()
+    assert body["scope"] == "own"
+    assert [k["id"] for k in body["keys"]] == [api_key]
+    assert all(k["id"] != other["id"] for k in body["keys"])
+
+    admin = (await client.get("/api/keys", headers=ADMIN_AUTH)).json()
+    assert admin["scope"] == "all"
+    assert any(k["id"] == other["id"] for k in admin["keys"])
 
 
 async def test_keys_endpoint_requires_auth(client) -> None:
@@ -661,7 +686,7 @@ async def test_create_key_returns_raw_key_once_and_lists_it(client, api_key) -> 
     assert float(body["spend_limit_usd"]) == 5
     assert body["expires_at"] is not None
 
-    keys = (await client.get("/api/keys", headers=AUTH)).json()["keys"]
+    keys = (await client.get("/api/keys", headers=ADMIN_AUTH)).json()["keys"]
     created = next(k for k in keys if k["id"] == body["id"])
     assert created["is_active"] is True
     assert "hashed_key" not in created
@@ -682,7 +707,7 @@ async def test_revoke_key_deactivates_and_404s_when_unknown(client, api_key) -> 
     resp = await client.delete(f"/api/keys/{created['id']}", headers=ADMIN_AUTH)
     assert resp.status_code == 204
 
-    keys = (await client.get("/api/keys", headers=AUTH)).json()["keys"]
+    keys = (await client.get("/api/keys", headers=ADMIN_AUTH)).json()["keys"]
     assert next(k for k in keys if k["id"] == created["id"])["is_active"] is False
 
     assert (await client.delete("/api/keys/999999", headers=ADMIN_AUTH)).status_code == 404
@@ -767,7 +792,7 @@ async def test_patch_key_updates_spend_limit_and_expiry(client) -> None:
     assert "hashed_key" not in body and "api_key" not in body
 
     # Persistiu de verdade: o GET devolve o mesmo valor.
-    keys = (await client.get("/api/keys", headers=AUTH)).json()["keys"]
+    keys = (await client.get("/api/keys", headers=ADMIN_AUTH)).json()["keys"]
     listed = next(k for k in keys if k["id"] == created["id"])
     assert Decimal(listed["spend_limit_usd"]) == Decimal("42.5")
 
