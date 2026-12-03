@@ -150,3 +150,41 @@ def test_rejects_unknown_response_format_type() -> None:
 def test_rejects_json_schema_without_schema_object() -> None:
     with pytest.raises(ValidationError, match="exige o objeto 'json_schema'"):
         ChatRequest(model="m", messages=_messages(1), response_format={"type": "json_schema"})
+
+
+def test_max_completion_tokens_is_normalized_into_max_tokens() -> None:
+    """`max_completion_tokens` (nome atual da OpenAI) vira `max_tokens` na entrada.
+
+    Sem isto o campo era descartado em silêncio e o teto pedido pelo cliente nunca
+    chegava ao provedor.
+    """
+    request = ChatRequest(model="m", messages=_messages(1), max_completion_tokens=256)
+    assert request.max_tokens == 256
+
+
+def test_max_completion_tokens_is_not_forwarded_upstream() -> None:
+    """O corpo enviado ao provedor (model_dump) tem só `max_tokens`.
+
+    Mandar os dois campos faria a OpenAI recusar a requisição (400) — a tradução
+    existe justamente para o payload continuar num único nome.
+    """
+    request = ChatRequest(model="m", messages=_messages(1), max_completion_tokens=256)
+    payload = request.model_dump(exclude_none=True)
+    assert payload["max_tokens"] == 256
+    assert "max_completion_tokens" not in payload
+
+
+def test_rejects_both_max_tokens_and_max_completion_tokens() -> None:
+    """Os dois campos juntos são ambíguos: falha na borda, não escolhe um."""
+    with pytest.raises(ValidationError, match="não os dois"):
+        ChatRequest(
+            model="m", messages=_messages(1), max_tokens=10, max_completion_tokens=20
+        )
+
+
+def test_null_max_completion_tokens_is_ignored() -> None:
+    """`max_completion_tokens: null` é "não informado", não erro."""
+    request = ChatRequest.model_validate(
+        {"model": "m", "messages": _messages(1), "max_completion_tokens": None}
+    )
+    assert request.max_tokens is None
