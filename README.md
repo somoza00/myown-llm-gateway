@@ -89,7 +89,9 @@ treat it as defense in depth.
   design, not by omission.
 - **`MAX_TOKENS_PER_REQUEST`** (default 4096) caps `max_tokens` on every
   request: values above it are rejected with `400`, and requests that omit
-  `max_tokens` get this value instead of an unbounded provider default.
+  `max_tokens` get this value instead of an unbounded provider default. The same
+  cap applies to `max_completion_tokens`, which is normalized into `max_tokens`
+  on the way in (so the provider body carries a single name).
   `messages` is also capped at 100 entries and each message at 50,000
   characters — coarse guards against a single oversized request.
 - **`RATE_LIMIT_FAIL_OPEN`** (default `false`) controls what happens if Redis
@@ -235,9 +237,11 @@ Model names depend on which providers you configured: `gpt-4o` / `gpt-4o-mini`
 whatever you've pulled locally — only `llama3.2` is pre-registered).
 
 **Supported request fields:** `model`, `messages`, `temperature`, `top_p`,
-`frequency_penalty`, `presence_penalty`, `max_tokens`, `stop`, `seed`,
-`user`, `response_format` (JSON mode: `{"type": "json_object"}` or
-`{"type": "json_schema", "json_schema": {...}}`) and `stream`. This is a subset
+`frequency_penalty`, `presence_penalty`, `max_tokens` (ou o nome atual da
+OpenAI, `max_completion_tokens` — os dois são o mesmo limite, e mandar ambos é
+`400`), `stop`, `seed`, `user`, `response_format` (JSON mode:
+`{"type": "json_object"}` or `{"type": "json_schema", "json_schema": {...}}`) and
+`stream`. This is a subset
 of the OpenAI Chat Completions API — there is no support (yet) for tool/function
 calling, `n` (multiple choices), or multimodal content. A client built against
 the full OpenAI API may need to drop unsupported fields before calling this

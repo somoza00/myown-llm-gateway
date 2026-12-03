@@ -917,3 +917,50 @@ async def test_patch_key_records_audit_log(client, api_key) -> None:
     assert rows, "nenhuma linha de auditoria para key_updated"
     assert rows[0].virtual_key_id == api_key
     assert rows[0].detail == "spend_limit_usd"
+
+
+@respx.mock
+async def test_chat_completions_honors_max_completion_tokens(
+    client, registry, redis_stub, api_key
+) -> None:
+    """O nome atual da OpenAI (`max_completion_tokens`) chega ao provedor como
+    `max_tokens` — o teto pedido pelo cliente deixa de ser descartado.
+
+    Antes a chave era ignorada pelo pydantic (campo desconhecido) e o gateway
+    preenchia `MAX_TOKENS_PER_REQUEST`: uma resposta pedida com 64 tokens podia
+    sair com até o teto configurado, custando mais e demorando mais.
+    """
+    route = respx.post(OPENAI_CHAT_URL).mock(
+        return_value=httpx.Response(200, json=openai_response())
+    )
+    body = {**CHAT_BODY, "max_completion_tokens": 64}
+    resp = await client.post("/v1/chat/completions", headers=AUTH, json=body)
+    assert resp.status_code == 200, resp.text
+    sent_body = json.loads(route.calls[0].request.content)
+    assert sent_body["max_tokens"] == 64
+    # O payload precisa sair com UM nome só: OpenAI recusa os dois juntos.
+    assert "max_completion_tokens" not in sent_body
+
+
+@respx.mock
+async def test_chat_completions_rejects_max_completion_tokens_over_limit(
+    client, registry, redis_stub, api_key
+) -> None:
+    """O teto de `MAX_TOKENS_PER_REQUEST` vale também para o nome novo do campo."""
+    from llm_gateway.core.config import get_settings
+
+    limit = get_settings().MAX_TOKENS_PER_REQUEST
+    body = {**CHAT_BODY, "max_completion_tokens": limit + 1}
+    resp = await client.post("/v1/chat/completions", headers=AUTH, json=body)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["type"] == "invalid_request_error"
+
+
+async def test_chat_completions_rejects_both_max_tokens_fields(
+    client, registry, redis_stub, api_key
+) -> None:
+    """`max_tokens` e `max_completion_tokens` juntos são ambíguos: 400 na borda."""
+    body = {**CHAT_BODY, "max_tokens": 10, "max_completion_tokens": 20}
+    resp = await client.post("/v1/chat/completions", headers=AUTH, json=body)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["type"] == "invalid_request_error"

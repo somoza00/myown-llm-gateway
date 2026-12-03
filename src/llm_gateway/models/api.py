@@ -29,7 +29,15 @@ class ChatRequest(BaseModel):
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
     frequency_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    # `max_tokens` é o campo clássico da OpenAI. `max_completion_tokens` é o nome
+    # que a API de chat usa desde 2024 (e que os SDKs novos mandam no lugar dele);
+    # ambos expressam o MESMO limite. Aceitamos os dois e normalizamos para
+    # `max_tokens` no `_accept_max_completion_tokens` abaixo — sem isso o campo
+    # era descartado em silêncio (pydantic ignora chave desconhecida), o teto do
+    # cliente nunca chegava ao provedor e a resposta saía até o default do
+    # gateway (MAX_TOKENS_PER_REQUEST), com custo/latência acima do pedido.
     max_tokens: int | None = Field(default=None, gt=0)
+
     # OpenAI-style stop sequences: a single string or up to 4 strings. Providers
     # that name the field differently (Anthropic: `stop_sequences`) translate it
     # in their adapter; the OpenAI-compatible ones pass it straight through.
@@ -91,6 +99,35 @@ class ChatRequest(BaseModel):
         if len(sequences) > 4:
             raise ValueError("no máximo 4 stop sequences")
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_max_completion_tokens(cls, data: Any) -> Any:
+        """Normaliza `max_completion_tokens` (nome atual da OpenAI) para `max_tokens`.
+
+        `model_dump` é o corpo mandado aos provedores OpenAI-compatíveis: manter os
+        DOIS campos no modelo faria o payload sair com os dois preenchidos, e a
+        OpenAI recusa a combinação. Por isso a tradução acontece na ENTRADA: a
+        partir daqui existe só `max_tokens`, e todo o caminho que já o usa
+        (`_enforce_max_tokens`, cache key, adapters) continua valendo sem
+        alteração — inclusive o teto de `MAX_TOKENS_PER_REQUEST`.
+
+        Os dois campos juntos são ambiguidade (a OpenAI responde 400 do mesmo
+        jeito): falha aqui, na borda, em vez de escolher um deles em silêncio.
+        """
+        if not isinstance(data, dict) or "max_completion_tokens" not in data:
+            return data
+        normalized = dict(data)
+        completion_tokens = normalized.pop("max_completion_tokens")
+        if completion_tokens is None:
+            return normalized
+        if normalized.get("max_tokens") is not None:
+            raise ValueError(
+                "informe max_tokens OU max_completion_tokens, não os dois "
+                "(são o mesmo limite)"
+            )
+        normalized["max_tokens"] = completion_tokens
+        return normalized
 
     @model_validator(mode="after")
     def _require_user_message(self: ChatRequest) -> ChatRequest:
