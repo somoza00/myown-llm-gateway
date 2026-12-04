@@ -23,6 +23,19 @@ updates:
     schedule:
       interval: "weekly"
 
+  # O docker-compose.yml da RAIZ também referencia imagens (redis:7-alpine,
+  # postgres:16-alpine) e nenhum bloco acima as cobre: `docker` em `/` lê o
+  # Dockerfile, não o compose. Como as duas tags são flutuantes (nenhuma tem
+  # digest pinado), um patch de segurança do Redis/Postgres só chega quando
+  # alguém lembra de trocar a tag à mão — e nenhum alerta de CVE dessas imagens
+  # é registrado. `docker-compose` é um ecossistema próprio no Dependabot; é o
+  # mesmo bloco que evaluation-framework e study-memory-agent já declaram para
+  # a raiz deles.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
