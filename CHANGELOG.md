@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass `--no-expiry` for the previous (permanent-key) behavior.
 
 ### Operations
+- A imagem publicada passou a trazer o `HEALTHCHECK` embutido (`/health/ready`,
+  mesmo intervalo do compose). Antes a sonda existia só no `docker-compose.yml`:
+  quem roda a imagem com `docker run` (seção do README) ficava sem health nenhum
+  — `docker ps` mostrava "Up" com Redis/banco fora e um orquestrador não tinha o
+  que observar. Os backends dos repos irmãos já declaram `HEALTHCHECK` no
+  Dockerfile.
 - Container HEALTHCHECK switched from `/health` (liveness only) to
   `/health/ready` (readiness: Redis PING + database query; returns 503 when
   either dependency is unreachable), so the gateway reports `unhealthy` only
