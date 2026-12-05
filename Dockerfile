@@ -41,5 +41,17 @@ USER appuser
 
 EXPOSE 8000
 
+# Healthcheck na PRÓPRIA imagem, não só no compose: o README documenta rodar a
+# imagem publicada (`docker run ... ghcr.io/somoza00/llm-gateway`), e fora do
+# compose o container não tinha sonda nenhuma — `docker ps` mostrava "Up" mesmo
+# com Redis/banco fora, e um orquestrador (systemd/Portainer/Nomad) não tinha o
+# que observar. Os backends dos repos irmãos (evaluation-framework,
+# study-memory-agent) já declaram HEALTHCHECK nos Dockerfiles deles. Usa o
+# /health/ready (503 quando Redis ou banco não respondem) e o mesmo intervalo
+# do healthcheck do compose; a porta é a INTERNA (fixa no CMD), nunca a do host.
+# curl já está na imagem por causa do probe do compose.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD curl -fsS http://localhost:8000/health/ready || exit 1
+
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["uvicorn", "llm_gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
