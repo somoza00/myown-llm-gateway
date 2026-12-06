@@ -1,7 +1,25 @@
+# Teto de log por container. O driver `json-file` do Docker (o default) não
+# rotaciona NADA: cada container acumula o stdout inteiro em
+# /var/lib/docker/containers/<id>/<id>-json.log até o disco encher. Neste stack
+# isso não é hipótese: o gateway grava uma linha JSON por requisição (e o
+# uvicorn/uvicorn-access outra), e o compose foi feito para ficar de pé 24/7
+# (`restart: unless-stopped`). Um disco cheio não derruba só o gateway — o
+# dockerd para de gravar e TODO container da máquina começa a falhar. Com o
+# teto, o pior caso por serviço são 3 arquivos de 10MB (30MB), em vez de
+# crescimento sem limite. `docker compose logs` continua igual (mostra as
+# últimas linhas); o que se perde é o histórico antigo, que é justamente o que
+# ninguém lê.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   gateway:
     build: .
     container_name: llm_gateway
+    logging: *default-logging
     env_file: .env
     ports:
       - "${GATEWAY_PORT:-8000}:8000"
@@ -26,6 +44,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: llm_gateway_redis
+    logging: *default-logging
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       # Só loopback: este Redis NÃO tem senha. Publicado em 0.0.0.0 ele ficava
@@ -47,6 +66,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: llm_gateway_postgres
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gateway}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gateway}
