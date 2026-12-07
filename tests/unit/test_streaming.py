@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 import httpx
 import pytest
@@ -147,6 +148,68 @@ async def test_all_auth_errors_raise_no_provider_keeping_last_error() -> None:
     assert exc_info.value.attempted_providers == ["openai", "groq"]
     assert isinstance(exc_info.value.last_error, ProviderAuthError)
     assert exc_info.value.last_error.provider == "groq"
+
+
+class ClosingStreamProvider(StubStreamProvider):
+    """Provider cujo generator marca se foi fechado (libera a conexão upstream)."""
+
+    def __init__(self, name: str, lines: list[str] | Exception) -> None:
+        super().__init__(name, lines)
+        self.closed = False
+
+    async def stream_chat_completion(self, request: ChatRequest) -> AsyncIterator[str]:
+        self.calls += 1
+        try:
+            if isinstance(self.lines, Exception):
+                raise self.lines
+            for line in self.lines:
+                yield line
+        finally:
+            self.closed = True
+
+
+async def test_client_abandoning_stream_closes_provider_iterator() -> None:
+    """Cliente que DESCONECTA no meio do SSE fecha o stream do provedor na hora.
+
+    Sem o fechamento explícito, o `async generator` do provedor (que segura o
+    `async with client.stream(...)` do httpx) só seria finalizado quando o GC
+    decidisse — e nesse meio-tempo o provedor continua gerando tokens para um
+    cliente que já foi embora. Aqui o relay é abandonado no primeiro chunk e o
+    generator do provedor tem de estar fechado no mesmo instante.
+    """
+    provider = ClosingStreamProvider("openai", ["data: 1\n\n", "data: 2\n\n", "data: [DONE]\n\n"])
+    async with aclosing(stream_chat_completion(REQUEST, make_registry(provider))) as relay:
+        first_provider, first_line = await relay.__anext__()
+        assert (first_provider.config.name, first_line) == ("openai", "data: 1\n\n")
+        assert provider.closed is False  # stream ainda em andamento
+    # `aclosing` fecha o relay na saída — é o que o Starlette faz no disconnect.
+
+    assert provider.closed is True
+
+
+async def test_completed_stream_closes_provider_iterator() -> None:
+    """Stream que termina normalmente também fecha o iterator (sem vazar socket)."""
+    provider = ClosingStreamProvider("openai", ["data: ok\n\n"])
+    registry = make_registry(provider)
+
+    pairs = [(p.config.name, line) async for p, line in stream_chat_completion(REQUEST, registry)]
+
+    assert pairs == [("openai", "data: ok\n\n")]
+    assert provider.closed is True
+
+
+async def test_failed_initiation_closes_provider_iterator_before_fallback() -> None:
+    """Provedor que falha no primeiro chunk tem o stream fechado antes do fallback."""
+    broken = ClosingStreamProvider("openai", ProviderRateLimitedError("429", provider="openai"))
+    healthy = ClosingStreamProvider("groq", ["data: ok\n\n"])
+
+    pairs = [
+        (p.config.name, line)
+        async for p, line in stream_chat_completion(REQUEST, make_registry(broken, healthy))
+    ]
+
+    assert pairs == [("groq", "data: ok\n\n")]
+    assert broken.closed is True
 
 
 def test_capture_usage_parses_usage_chunk() -> None:
