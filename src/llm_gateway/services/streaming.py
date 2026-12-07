@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -49,9 +49,37 @@ def _fire_and_forget(coro: Coroutine[Any, Any, None]) -> None:
     task.add_done_callback(_background_tasks.discard)
 
 
+async def _close_provider_stream(iterator: AsyncIterator[str]) -> None:
+    """Fecha o stream do provedor, liberando a conexão HTTP upstream.
+
+    `stream_chat_completion` obtém o iterator do provedor e o relaya para o
+    cliente. O provedor openai/anthropic/mistral abre um `async with
+    client.stream(...)` dentro de um async generator (ver
+    `BaseProvider._iter_sse_lines`): se o consumidor ABANDONA o relay — o caso
+    normal de um cliente SSE que fecha a aba no meio da resposta, e também o
+    client desistindo depois de um 200 — o `async for` do relay é interrompido
+    no `yield`, e nem o iterator do provedor nem o contexto httpx são fechados
+    por conta própria: o async generator fica esperando a finalização do GC
+    (agendada no loop, sem prazo) para soltar o socket. Nesse intervalo o
+    provedor continua gerando tokens (e cobrando) para um cliente que já foi
+    embora, e o pool de conexões segura um slot que não é liberado até o GC
+    rodar — sob um pico de disconnects, o pool esgota.
+    """
+    aclose = getattr(iterator, "aclose", None)
+    if aclose is None:
+        # Iterator que não é async generator (mocks, adaptadores de terceiros):
+        # não há `aclose` a chamar.
+        return
+    try:
+        # Idempotente: fechar um generator já esgotado (stream completo) é no-op.
+        await aclose()
+    except Exception as exc:  # noqa: BLE001 - fechar nunca pode mascarar o erro original
+        logger.warning("provider_stream_close_failed", error=str(exc))
+
+
 async def stream_chat_completion(
     request: ChatRequest, registry: ProviderRegistry
-) -> AsyncIterator[tuple[BaseProvider, str]]:
+) -> AsyncGenerator[tuple[BaseProvider, str], None]:
     """Yield (provider, SSE line) pairs, falling back across providers on initiation errors."""
     providers = select_providers(registry, request.model)
     attempted: list[str] = []
@@ -60,21 +88,27 @@ async def stream_chat_completion(
         attempted.append(provider.config.name)
         iterator = provider.stream_chat_completion(request).__aiter__()
         try:
-            first_line = await iterator.__anext__()
-        except StopAsyncIteration:
-            continue
-        except ProviderAuthError as exc:
-            logger.warning("provider_auth_failed", provider=provider.config.name)
-            last_error = exc
-            continue
-        except ProviderError as exc:
-            last_error = exc
-            continue
-        # Stream started: relay everything. Mid-stream failures propagate to the client.
-        yield provider, first_line
-        async for line in iterator:
-            yield provider, line
-        return
+            try:
+                first_line = await iterator.__anext__()
+            except StopAsyncIteration:
+                continue
+            except ProviderAuthError as exc:
+                logger.warning("provider_auth_failed", provider=provider.config.name)
+                last_error = exc
+                continue
+            except ProviderError as exc:
+                last_error = exc
+                continue
+            # Stream started: relay everything. Mid-stream failures propagate to the client.
+            yield provider, first_line
+            async for line in iterator:
+                yield provider, line
+            return
+        finally:
+            # Vale para os três desfechos: stream completo, provedor que falhou
+            # antes do primeiro chunk e consumidor que abandonou o relay (client
+            # desconectou) — em todos eles o socket upstream tem de ser liberado.
+            await _close_provider_stream(iterator)
     raise NoProviderAvailableError(
         f"No provider available for model '{request.model}' (attempted: {', '.join(attempted)})",
         attempted_providers=attempted,
