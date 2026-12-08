@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from llm_gateway.storage.database import Base
@@ -36,6 +36,18 @@ class UsageLog(Base):
     """
 
     __tablename__ = "usage_logs"
+
+    # Índice composto para o enforcement de teto de gasto, que roda em TODA
+    # requisição de `/v1/chat/completions` (`enforce_spend_cap`): o teto global
+    # soma `estimated_cost` filtrando só por `status='ok'` (sem índice, era um
+    # SCAN da tabela inteira a cada request) e o teto por chave filtra
+    # `virtual_key_id` + `status` (o índice simples de virtual_key_id obrigava a
+    # ler todas as linhas da chave, inclusive as de erro, para descartá-las
+    # depois). `usage_logs` ganha uma linha por requisição, então o custo
+    # crescia junto com o histórico. A migration equivalente é
+    # `e7a5c3b1d9f2`; declarar aqui mantém o schema criado por
+    # `Base.metadata.create_all` (testes/dev) igual ao que o Alembic aplica.
+    __table_args__ = (Index("ix_usage_logs_status_virtual_key_id", "status", "virtual_key_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     virtual_key_id: Mapped[int] = mapped_column(ForeignKey("api_keys.id"), index=True)
