@@ -42,7 +42,17 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    # Pinado por DIGEST do índice multi-arch, não pela tag `7-alpine`: a tag é
+    # mutável e pode apontar para outra imagem sem nenhum diff neste repositório
+    # (repush do mantenedor ou tag trocada no registry), então o mesmo commit
+    # subiria versões diferentes do Redis em máquinas diferentes. É a mesma
+    # regra já aplicada às bases do Dockerfile (node/python) e ao Postgres do
+    # compose do evaluation-framework. O bloco `docker-compose` do
+    # .github/dependabot.yml mantém o digest atualizado: patch de segurança
+    # chega como PR com o digest novo, em vez de depender de alguém lembrar de
+    # trocar a tag à mão — o custo de pinar sem automação seria justamente
+    # congelar o patch.
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: llm_gateway_redis
     logging: *default-logging
     command: ["redis-server", "--appendonly", "yes"]
@@ -64,7 +74,10 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:16-alpine
+    # Digest do índice multi-arch pelo mesmo motivo do `redis` acima: a base do
+    # banco é a peça mais cara de um upgrade acidental de ambiente. O Dependabot
+    # (ecossistema `docker-compose`) é quem propõe o próximo digest.
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
     container_name: llm_gateway_postgres
     logging: *default-logging
     environment:
