@@ -1,8 +1,50 @@
+# Contexto de build: o que NÃO vai para o daemon do Docker.
+#
+# O Docker manda o diretório inteiro como contexto ANTES de avaliar o Dockerfile,
+# então tudo o que não está aqui é transferido (e cacheado pelo buildx) a cada
+# `docker build`, em `make docker-build` e no job `docker-build` do CI. O
+# Dockerfile copia só `pyproject.toml`, `README.md`, `src/`, `alembic/`,
+# `alembic.ini`, `docker-entrypoint.sh` e `frontend/` — logo, nenhum caminho
+# abaixo altera o conteúdo da imagem; o que muda é só o tamanho do contexto.
+#
+# Faltavam aqui justamente os diretórios que só existem na máquina de quem
+# desenvolve: `.venv*` (o `.venv` estava coberto, um segundo venv — `.venv3` —
+# não), `.mypy_cache` e `.pytest_cache`, `tests/` (o Dockerfile não copia teste
+# nenhum) e `.claude/`. Somados passam de 35 MB por build — e `.env.*` (um
+# `.env.local` com chave real) também não estava excluído, embora já estivesse
+# no `.gitignore`.
 .git
+.github
+.claude
+
+# Ambientes virtuais Python (qualquer variante: .venv, .venv3, venv)
 .venv
+.venv*
+venv
+
+# Caches de ferramenta e artefatos de teste
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# Testes: rodam no CI/Makefile, nunca entram na imagem
+tests
+
+# Dependências e build do frontend (reinstaladas/regeradas dentro da imagem:
+# o stage ui-builder roda `npm ci` + `npm run build`)
 frontend/node_modules
 frontend/dist
-*.pyc
-__pycache__
+
+# Segredos e configuração local
 .env
+.env.*
+!.env.example
+
+# Banco local e logs (o smoke de migração cria ci-migration-check.db)
+*.db
+*.sqlite3
 *.log
