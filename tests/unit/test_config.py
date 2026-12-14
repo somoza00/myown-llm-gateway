@@ -56,3 +56,36 @@ def test_non_positive_redis_timeout_is_rejected(
     monkeypatch.setenv(var, value)
     with pytest.raises(ValueError):
         Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("var", ["RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_non_positive_rate_limit_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, var: str, value: str
+) -> None:
+    """`0` no rate limit não desliga o limiter, ele some em silêncio.
+
+    O Redis trata `EXPIRE key 0` como "apague a chave agora", e esse `EXPIRE`
+    roda no mesmo pipeline do `ZADD`/`ZCARD` (core/rate_limiter.py): a contagem
+    zera a cada requisição e o limite nunca é atingido. Falhar no boot é o
+    único desfecho que não deixa o operador achando que o limite está valendo.
+    """
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None)
+
+
+def test_valid_rate_limit_values_are_still_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A validação não pode rejeitar um par válido (o do `.env.example`)."""
+    monkeypatch.setenv("RATE_LIMIT_REQUESTS", "120")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "30")
+    settings = Settings(_env_file=None)
+    assert settings.RATE_LIMIT_REQUESTS == 120
+    assert settings.RATE_LIMIT_WINDOW_SECONDS == 30
+
+
+def test_rate_limit_one_is_the_lowest_accepted_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`1` é o piso (limite apertado, porém efetivo): rejeitar aqui seria errado."""
+    monkeypatch.setenv("RATE_LIMIT_REQUESTS", "1")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "1")
+    assert Settings(_env_file=None).RATE_LIMIT_REQUESTS == 1
