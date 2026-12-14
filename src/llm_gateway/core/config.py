@@ -117,6 +117,31 @@ class Settings(BaseSettings):
             raise ValueError("os timeouts do Redis precisam ser maiores que zero")
         return value
 
+    @field_validator("RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS")
+    @classmethod
+    def _positive_rate_limit(cls, value: int) -> int:
+        """`0` (ou negativo) não "desliga" o rate limit: ele some em silêncio.
+
+        O limiter é um sorted set no Redis cuja chave recebe
+        `EXPIRE key RATE_LIMIT_WINDOW_SECONDS` no MESMO pipeline do
+        `ZADD`/`ZCARD` (`core/rate_limiter.py`). O Redis interpreta TTL `0` (ou
+        negativo) como "apague a chave AGORA": a contagem zera a cada
+        requisição, o `ZCARD` devolve 1 e o limite nunca é atingido — um
+        controle de custo desarmado por uma linha do `.env`, sem nenhum sinal
+        na subida (o `/health/ready` não sonda o limiter). Do outro lado,
+        `RATE_LIMIT_REQUESTS=0` rejeita 100% do tráfego com 429, o que parece
+        "Redis/limiter fora do ar" e não "configuração inválida".
+
+        Falha no boot, como já acontece com os timeouts do Redis: um gateway
+        que se recusa a subir com um valor inválido é melhor do que um que
+        sobe sem o limite que o operador acredita estar valendo.
+        """
+        if value < 1:
+            raise ValueError(
+                "RATE_LIMIT_REQUESTS e RATE_LIMIT_WINDOW_SECONDS precisam ser maiores ou iguais a 1"
+            )
+        return value
+
 
 @lru_cache
 def get_settings() -> Settings:
