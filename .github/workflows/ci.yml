@@ -187,7 +187,15 @@ jobs:
     # container roda `alembic upgrade head` no boot, publicar uma tag com a
     # migration quebrada significava um deploy que sobe e cai em loop — com a
     # tag/release já criada. Agora a publicação depende de os três passarem.
-    needs: [test, migrations, docker-build]
+    #
+    # `compose-config` também entra: o workflow dispara em `push` de tag `v*`,
+    # então o job roda antes do publish e um `docker-compose.yml` inválido
+    # (anchor quebrado, `${VAR}` sem default, dependência circular) o deixa
+    # vermelho — mas sem estar no `needs` a imagem era publicada no GHCR do
+    # mesmo jeito, e o usuário que faz `docker compose up` com a imagem nova
+    # quebrava depois, com a release já anunciada. Sem dependência aqui o
+    # gate existia só para o log.
+    needs: [compose-config, test, migrations, docker-build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
