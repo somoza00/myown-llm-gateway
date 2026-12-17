@@ -18,6 +18,18 @@ on:
 permissions:
   contents: read
 
+# Actions de terceiro referenciadas por SHA de COMMIT, não por tag móvel
+# (`@v7`): uma tag pode ser reapontada pelo mantenedor — ou por quem
+# comprometer a conta dele — e o workflow passa a executar outro código sem
+# nenhum diff neste repositório, com o token deste job na mão. O bloco
+# `permissions: contents: read` acima limita o dano, mas não impede o código
+# estranho de rodar; o pin impede. Os repos irmãos (study-memory-agent,
+# evaluation-framework) já pinam checkout/setup-python/setup-node assim, e o
+# `aquasecurity/trivy-action` aqui já vinha por SHA — faltavam justamente as
+# actions mais usadas (checkout, setup-python, buildx, login, build-push).
+# O comentário `# vX.Y.Z`/`# vN` não é decorativo: é o que o Dependabot lê
+# para continuar abrindo PR de atualização — sem ele o pin congela para sempre.
+
 # Concorrência: um push novo no MESMO PR cancela o run anterior do mesmo grupo.
 # Sem isto, cada update de PR disparava de novo a matriz inteira (4 versões de
 # Python × test + migrations + docker-build) enquanto o run antigo seguia até o
@@ -54,7 +66,7 @@ jobs:
     # job saudável termina em poucos minutos.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Prepare .env (passo documentado no README)
         run: cp .env.example .env
       - name: Validate docker-compose
@@ -69,10 +81,10 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -126,10 +138,10 @@ jobs:
     env:
       DATABASE_URL: postgresql+asyncpg://gateway:gateway@localhost:5432/llm_gateway
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
@@ -155,10 +167,10 @@ jobs:
     # os jobs Python, por isso o teto é maior. Ainda muito abaixo do default de 6h.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build image (sem push)
         run: docker build -t llm-gateway:ci .
@@ -203,13 +215,13 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -220,7 +232,7 @@ jobs:
         run: echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: true
