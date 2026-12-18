@@ -30,6 +30,34 @@ def test_rejects_an_excessively_long_message() -> None:
         ChatRequest(model="m", messages=[{"role": "user", "content": "x" * 50_001}])
 
 
+def test_model_name_up_to_the_usage_log_column_length_is_accepted() -> None:
+    """`model` até o tamanho da coluna `usage_logs.model` (128) continua válido."""
+    from llm_gateway.storage.orm import UsageLog
+
+    column_length = UsageLog.__table__.columns["model"].type.length
+    assert column_length == 128  # o limite do ChatRequest abaixo acompanha a coluna
+    ChatRequest(model="m" * column_length, messages=_messages(1))
+
+
+def test_model_name_longer_than_the_usage_log_column_is_rejected() -> None:
+    """>128 chars não cabe em `usage_logs.model` (VARCHAR(128)) no Postgres.
+
+    Sem o limite, a linha de erro (`model_not_found`) da task fire-and-forget
+    falhava no INSERT e era descartada — o SQLite dos testes não impõe VARCHAR,
+    então o bug só aparecia no banco real.
+    """
+    from llm_gateway.storage.orm import UsageLog
+
+    column_length = UsageLog.__table__.columns["model"].type.length
+    with pytest.raises(ValidationError):
+        ChatRequest(model="m" * (column_length + 1), messages=_messages(1))
+
+
+def test_rejects_empty_model_name() -> None:
+    with pytest.raises(ValidationError):
+        ChatRequest(model="", messages=_messages(1))
+
+
 def test_accepts_penalties_in_range() -> None:
     ChatRequest(model="m", messages=_messages(1), frequency_penalty=0.5, presence_penalty=1.0)
 

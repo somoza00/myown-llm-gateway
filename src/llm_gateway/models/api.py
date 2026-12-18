@@ -21,7 +21,19 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     """OpenAI-compatible chat completion request body."""
 
-    model: str
+    # `model` é texto livre do cliente e ia inteiro para `usage_logs.model`
+    # (coluna VARCHAR(128)), para o cache key do Redis e para o `error.message`
+    # da resposta 404. No Postgres (o banco de produção) um nome com mais de 128
+    # caracteres NÃO CABE na coluna: o INSERT da linha `status='error'`
+    # (`model_not_found`) falhava com StringDataRightTruncation dentro da task
+    # fire-and-forget — a linha de erro era perdida (só sobrava
+    # `usage_persist_failed` no log) exatamente para a requisição que o `/ui`
+    # deveria mostrar. O SQLite dos testes não impõe o VARCHAR, então isso
+    # passava por ruff/mypy/pytest e só aparecia em produção. Limitar na borda
+    # ao tamanho da coluna (128) mantém o log gravável e o cache key limitado;
+    # `min_length=1` recusa `model: ""` (que nenhum provedor atende) antes de
+    # consumir rate-limit/spend-cap.
+    model: str = Field(min_length=1, max_length=128)
     # max_length bounds worst-case input cost from an unreasonably long conversation
     # history; it's a coarse guard (message count, not token count), not a precise one.
     messages: list[ChatMessage] = Field(min_length=1, max_length=100)
