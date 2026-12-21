@@ -1,6 +1,6 @@
 # Atalhos de desenvolvimento espelhando o CI (.github/workflows/ci.yml).
 # Uso: make config | make lint | make test | make ci | make up ...
-.PHONY: config up down install lint typecheck test ci migrate-smoke migrate-smoke-pg audit docker-build scan
+.PHONY: config up down install lint typecheck pytest test ci migrate-smoke migrate-smoke-pg audit docker-build scan
 
 # Espelha o job `compose-config` do CI, inclusive o passo que ele roda antes:
 # `cp .env.example .env`. O serviço `gateway` declara `env_file: .env` (de
@@ -29,8 +29,10 @@ lint: ## Lint (ruff)
 typecheck: ## Type check (mypy)
 	.venv/bin/mypy src/llm_gateway
 
-test: ## Gate rapido local: ruff + mypy + pytest
-	.venv/bin/ruff check . && .venv/bin/mypy src/llm_gateway && .venv/bin/pytest
+pytest: ## Roda a suite de testes (pytest)
+	.venv/bin/pytest
+
+test: lint typecheck pytest ## Gate rapido local: ruff + mypy + pytest
 
 # O `make test` acima NAO e o CI inteiro: o job `test` do ci.yml roda tambem
 # pip-audit e o smoke das migrations. Um CVE novo nas deps ou uma migration
@@ -53,8 +55,7 @@ test: ## Gate rapido local: ruff + mypy + pytest
 # depende de `docker compose up -d postgres`. O Trivy do job `docker-build`
 # idem: precisa do binario `trivy` instalado no host (`make scan`). Quem quiser
 # o CI inteiro roda `make ci && make migrate-smoke-pg && make scan`.
-ci: config lint typecheck audit migrate-smoke docker-build ## Sequencia do CI: job `compose-config` + job `test` (lint + types + audit + migrate-smoke + pytest) + job `docker-build`
-	.venv/bin/pytest
+ci: config lint typecheck audit pytest migrate-smoke docker-build ## Sequencia do CI: job `compose-config` + job `test` (lint + types + audit + pytest + migrate-smoke) + job `docker-build`
 
 # Mesmo passo do job `test` no CI: um ALTER/DROP que só quebra no downgrade não
 # aparecia em nenhum gate local (o pytest cria o schema com create_all, não com

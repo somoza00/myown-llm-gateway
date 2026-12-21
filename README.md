@@ -266,7 +266,7 @@ pytest tests/ -v
 
 > **Atalhos (Makefile):** o repo tem um `Makefile` que espelha o CI — `make install` (cria o `.venv` e instala as dev deps), `make config` (valida o compose), `make lint` (ruff), `make typecheck` (mypy), `make test` (ruff + mypy + pytest), `make migrate-smoke` (aplica e desfaz as migrations Alembic num SQLite descartável, como o CI) e `make audit` (varredura de CVE com pip-audit), `make migrate-smoke-pg` (as mesmas migrations upgrade/downgrade num Postgres descartável, como o job `migrations` do CI — o `migrate-smoke` usa SQLite), além de `make up`/`make down`.
 >
-> Para rodar o CI inteiro na máquina antes do push: `make ci` encadeia `config` + `lint` + `typecheck` + `audit` + `migrate-smoke` + `docker-build` + `pytest`, na ordem do workflow. `make docker-build` constrói a imagem com a tag do CI (inclui o stage da UI) e `make scan` passa essa imagem pelo Trivy (CRITICAL/HIGH, informativo — exige o binário `trivy`). Os dois últimos são justamente os jobs que só apareciam depois do push: um Dockerfile quebrado ou uma CVE na base paravam no CI com o PR já aberto.
+> Para rodar o CI inteiro na máquina antes do push: `make ci` encadeia `config` + `lint` + `typecheck` + `audit` + `pytest` + `migrate-smoke` + `docker-build`, na ordem do workflow. `make docker-build` constrói a imagem com a tag do CI (inclui o stage da UI) e `make scan` passa essa imagem pelo Trivy (CRITICAL/HIGH, informativo — exige o binário `trivy`). Os dois últimos são justamente os jobs que só apareciam depois do push: um Dockerfile quebrado ou uma CVE na base paravam no CI com o PR já aberto.
 
 ## 6. Project layout
 
