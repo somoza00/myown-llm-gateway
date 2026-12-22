@@ -13,3 +13,14 @@ indent_size = 4
 
 [*.{yml,yaml}]
 indent_size = 2
+
+# Makefile: as receitas EXIGEM TAB (não espaço) — o make aborta com
+# "missing separator" se a indentação virar espaço. Sem esta seção, a regra
+# `[*] indent_style = space` acima manda o editor (que aplica EditorConfig ao
+# salvar) converter as receitas para espaço e quebrar o Makefile. Mesma seção
+# que o repositório irmão evaluation-framework já declara.
+[Makefile]
+indent_style = tab
+
+[*.mk]
+indent_style = tab
