@@ -80,6 +80,24 @@ class Settings(BaseSettings):
     # an unexpectedly large (expensive) completion.
     MAX_TOKENS_PER_REQUEST: int = 4096
 
+    # Teto do corpo da requisição HTTP em bytes, aplicado no nível ASGI por
+    # `core/body_limit.py` — ANTES do corpo ser bufferizado/parseado. Os
+    # limites de campo do `ChatRequest` (`messages`, `content`, `model`) só
+    # rodam depois que o body inteiro já foi lido para a memória; sem este
+    # teto, um POST gigante (Content-Length enorme ou chunked) consumia RAM do
+    # processo sem sequer chegar à validação. 5 MB comporta o pior caso
+    # ASCII do schema (100 mensagens x 50.000 chars) e corta payloads
+    # absurdos com 413. Mesmo remédio do `evaluation-framework`.
+    MAX_REQUEST_BODY_BYTES: int = 5_000_000
+
+    @field_validator("MAX_REQUEST_BODY_BYTES")
+    @classmethod
+    def _positive_body_limit(cls, value: int) -> int:
+        """`0`/negativo rejeitaria TODA requisição com 413; falha no boot."""
+        if value < 1:
+            raise ValueError("MAX_REQUEST_BODY_BYTES precisa ser maior que zero")
+        return value
+
     @field_validator("GLOBAL_SPEND_LIMIT_USD", mode="before")
     @classmethod
     def _blank_spend_limit_means_unset(cls, value: object) -> object:

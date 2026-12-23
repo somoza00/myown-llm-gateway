@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from llm_gateway.core.body_limit import MaxBodySizeMiddleware
 from llm_gateway.core.config import get_settings
 from llm_gateway.core.logging import (
     bind_request_context,
@@ -227,6 +228,13 @@ def create_app() -> FastAPI:
         docs_url=None if is_production else "/docs",
         redoc_url=None if is_production else "/redoc",
         openapi_url=None if is_production else "/openapi.json",
+    )
+    # Teto de bytes do corpo no nível ASGI (antes do parse): sem ele um POST
+    # gigante estoura memória antes de qualquer limite de campo rodar. Fica
+    # interno aos middlewares de request-id/headers (adicionados depois =
+    # mais externos), então o 413 ainda sai com log e headers de hardening.
+    app.add_middleware(
+        MaxBodySizeMiddleware, max_bytes=get_settings().MAX_REQUEST_BODY_BYTES
     )
     app.middleware("http")(_request_id_middleware)
     app.middleware("http")(_security_headers_middleware)
