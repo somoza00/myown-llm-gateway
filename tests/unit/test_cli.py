@@ -315,6 +315,23 @@ def test_create_key_rejects_negative_spend_limit(monkeypatch, capsys) -> None:
     assert "--spend-limit-usd" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("raw", ["inf", "nan", "10000000000"])
+def test_create_key_rejects_non_finite_or_oversized_spend_limit(
+    monkeypatch, capsys, raw: str
+) -> None:
+    """`--spend-limit-usd inf|nan|1e10` não cabe em `Numeric(12,2)` (nem é finito).
+
+    `float("inf")`/`float("nan")` passavam pelo único teste da CLI (`< 0`, que é
+    False para os dois) e viravam `Decimal('Infinity')`/`Decimal('NaN')` no
+    INSERT — o mesmo furo que o `POST /api/keys` tinha. A API agora recusa com
+    400 (`allow_inf_nan=False` + `le`), e a CLI espelha o mesmo domínio.
+    """
+    with pytest.raises(SystemExit):
+        _dispatch_create_key(monkeypatch, ["--client-name", "acme", "--spend-limit-usd", raw])
+
+    assert "--spend-limit-usd" in capsys.readouterr().err
+
+
 def test_create_key_rejects_blank_client_name(monkeypatch, capsys) -> None:
     """`client_name` só com espaços viraria rótulo vazio na auditoria."""
     with pytest.raises(SystemExit):

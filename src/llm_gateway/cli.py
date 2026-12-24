@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import secrets
 import sys
 from datetime import UTC, datetime, timedelta
@@ -17,12 +18,18 @@ from datetime import UTC, datetime, timedelta
 DEFAULT_KEY_EXPIRY_DAYS = 90
 
 # Mesmo domínio aceito pela outra porta de provisionamento, `POST /api/keys`
-# (`KeyCreate`: `expires_in_days` 1..3650, `spend_limit_usd` >= 0, `client_name`
-# não vazio). Sem espelhar isso aqui, a CLI criava o que a API recusaria: uma
-# expiração no passado gera uma chave que já nasce inválida, e `--expires-in-days 0`
-# caía no `or DEFAULT` e virava silenciosamente 90 dias — ninguém pediu isso.
+# (`KeyCreate`: `expires_in_days` 1..3650, `spend_limit_usd` >= 0 e finito até
+# o que cabe na coluna, `client_name` não vazio). Sem espelhar isso aqui, a CLI
+# criava o que a API recusaria: uma expiração no passado gera uma chave que já
+# nasce inválida, e `--expires-in-days 0` caía no `or DEFAULT` e virava
+# silenciosamente 90 dias — ninguém pediu isso.
 MIN_KEY_EXPIRY_DAYS = 1
 MAX_KEY_EXPIRY_DAYS = 3650
+# A coluna `api_keys.spend_limit_usd` é `Numeric(12,2)` (10 dígitos inteiros + 2
+# casas). Sem o teto, `--spend-limit-usd inf` (ou `nan`, ou `1e999`) passava por
+# `>= 0` e virava `Decimal('Infinity')` no INSERT — no SQLite grava, no Postgres
+# estoura `numeric field overflow`. Espelha `MAX_SPEND_LIMIT_USD` de `routers/keys.py`.
+MAX_SPEND_LIMIT_USD = 9_999_999_999.99
 
 
 def _serve() -> None:
@@ -174,8 +181,15 @@ def main() -> None:
                 f"--expires-in-days must be between {MIN_KEY_EXPIRY_DAYS} and "
                 f"{MAX_KEY_EXPIRY_DAYS} (use --no-expiry for a permanent key)"
             )
-        if args.spend_limit_usd is not None and args.spend_limit_usd < 0:
-            parser.error("--spend-limit-usd must not be negative")
+        if args.spend_limit_usd is not None and (
+            not math.isfinite(args.spend_limit_usd)
+            or args.spend_limit_usd < 0
+            or args.spend_limit_usd > MAX_SPEND_LIMIT_USD
+        ):
+            parser.error(
+                f"--spend-limit-usd must be a finite number between 0 and "
+                f"{MAX_SPEND_LIMIT_USD:.2f}"
+            )
         expires_in_days = (
             None
             if args.no_expiry
