@@ -34,6 +34,13 @@ router = APIRouter(prefix="/api", tags=["keys"])
 # so a leaked key does not authenticate forever.
 _DEFAULT_KEY_EXPIRY_DAYS = 90
 
+# Teto de `spend_limit_usd` que cabe em `api_keys.spend_limit_usd`
+# (`Numeric(12,2)` = 10 dígitos inteiros + 2 casas). Acima disso o Postgres
+# recusa o INSERT/UPDATE com `numeric field overflow` (500) em vez de a API
+# responder 400 na validação. A CLI (`--spend-limit-usd`) espelha este mesmo
+# domínio (ver `MAX_SPEND_LIMIT_USD` em `cli.py`).
+MAX_SPEND_LIMIT_USD = 9_999_999_999.99
+
 
 def _presented_bearer(authorization: str | None) -> str:
     """Extrai o token do header `Authorization: Bearer <token>` (vazio se ausente)."""
@@ -111,7 +118,16 @@ class KeyCreate(BaseModel):
 
     client_name: str = Field(min_length=1, max_length=120)
     expires_in_days: int | None = Field(default=_DEFAULT_KEY_EXPIRY_DAYS, ge=1, le=3650)
-    spend_limit_usd: float | None = Field(default=None, ge=0)
+    # O teto vira `Decimal` na coluna `api_keys.spend_limit_usd` (Numeric(12,2):
+    # 10 dígitos inteiros + 2 casas, máximo 9_999_999_999.99). Um `float` não
+    # finito ou maior que a coluna passava pelo `ge=0` e só explodia depois:
+    # `1e999` no JSON (o `json` do Python aceita e converte em `inf`) gravava
+    # `Infinity` no SQLite de dev/teste — a API respondia
+    # `"spend_limit_usd": "Infinity"` — e no Postgres de produção o INSERT
+    # falhava com `numeric field overflow`, virando 500 em vez de 400 na borda.
+    spend_limit_usd: float | None = Field(
+        default=None, ge=0, le=MAX_SPEND_LIMIT_USD, allow_inf_nan=False
+    )
 
     @field_validator("client_name")
     @classmethod
@@ -153,7 +169,9 @@ class KeyUpdate(BaseModel):
     expiração). É a diferença entre "não falei do teto" e "quero ficar sem teto".
     """
 
-    spend_limit_usd: float | None = Field(default=None, ge=0)
+    spend_limit_usd: float | None = Field(
+        default=None, ge=0, le=MAX_SPEND_LIMIT_USD, allow_inf_nan=False
+    )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
     is_active: bool | None = None
 

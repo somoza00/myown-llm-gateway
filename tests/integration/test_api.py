@@ -700,6 +700,52 @@ async def test_create_key_rejects_blank_client_name(client, api_key) -> None:
     assert resp.json()["error"]["type"] == "invalid_request_error"
 
 
+async def test_key_spend_limit_rejects_non_finite_and_overflow(client, api_key) -> None:
+    """`spend_limit_usd` não-finito ou maior que a coluna vira 400 na borda.
+
+    O campo é `float`, e `1e999` no JSON (o `json` do Python aceita e converte
+    em `inf`) passava pelo `ge=0`. No SQLite de dev/teste isso GRAVAVA
+    `Infinity` e a API devolvia `"spend_limit_usd": "Infinity"`; no Postgres de
+    produção (coluna `Numeric(12,2)`) o INSERT falhava com `numeric field
+    overflow`, ou seja, 500 em vez de 4xx. `10000000000` é finito mas não cabe
+    nos 10 dígitos inteiros da coluna — mesmo desfecho. O PATCH tinha o furo
+    igual. `1e999` precisa de `content=` cru porque o httpx recusa serializar
+    `inf` em `json=`.
+    """
+    raw_json = {**ADMIN_AUTH, "Content-Type": "application/json"}
+
+    post_inf = await client.post(
+        "/api/keys",
+        headers=raw_json,
+        content='{"client_name": "inf", "spend_limit_usd": 1e999}',
+    )
+    assert post_inf.status_code == 400, post_inf.text
+    assert post_inf.json()["error"]["type"] == "invalid_request_error"
+
+    post_overflow = await client.post(
+        "/api/keys", headers=ADMIN_AUTH, json={"client_name": "big", "spend_limit_usd": 1e10}
+    )
+    assert post_overflow.status_code == 400, post_overflow.text
+
+    created = await client.post(
+        "/api/keys", headers=ADMIN_AUTH, json={"client_name": "cap", "spend_limit_usd": 10}
+    )
+    key_id = created.json()["id"]
+
+    patch_inf = await client.patch(
+        f"/api/keys/{key_id}", headers=raw_json, content='{"spend_limit_usd": 1e999}'
+    )
+    assert patch_inf.status_code == 400, patch_inf.text
+    patch_overflow = await client.patch(
+        f"/api/keys/{key_id}", headers=ADMIN_AUTH, json={"spend_limit_usd": 1e10}
+    )
+    assert patch_overflow.status_code == 400, patch_overflow.text
+
+    # As tentativas inválidas não tocaram o teto anterior da chave.
+    keys = (await client.get("/api/keys", headers=ADMIN_AUTH)).json()["keys"]
+    assert float(next(k for k in keys if k["id"] == key_id)["spend_limit_usd"]) == 10
+
+
 async def test_revoke_key_deactivates_and_404s_when_unknown(client, api_key) -> None:
     created = (
         await client.post("/api/keys", headers=ADMIN_AUTH, json={"client_name": "temp"})
