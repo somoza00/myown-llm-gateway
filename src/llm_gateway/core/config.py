@@ -4,6 +4,7 @@ credentials, cache and rate-limit tuning.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from typing import Literal
 
@@ -130,9 +131,18 @@ class Settings(BaseSettings):
     def _positive_redis_timeout(cls, value: float) -> float:
         """`0`/negativo não significa "sem limite" no redis-py: vira timeout
         imediato e derrubaria TODO comando ao Redis. Falha no boot em vez de
-        deixar o gateway silenciosamente sem cache/rate limit."""
-        if value <= 0:
-            raise ValueError("os timeouts do Redis precisam ser maiores que zero")
+        deixar o gateway silenciosamente sem cache/rate limit.
+
+        `nan`/`inf` passavam pelo `value <= 0` (qualquer comparação com nan é
+        False): `inf` desligava o deadline em silêncio (de volta ao pool que
+        pendura para sempre numa conexão meio-aberta) e `nan` ia direto para
+        `socket_timeout`. Exigir `isfinite`, como os stacks irmãos já fazem nos
+        timeouts deles.
+        """
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(
+                "os timeouts do Redis precisam ser finitos e maiores que zero"
+            )
         return value
 
     @field_validator("RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS")

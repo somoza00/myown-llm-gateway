@@ -58,6 +58,23 @@ def test_non_positive_redis_timeout_is_rejected(
         Settings(_env_file=None)
 
 
+@pytest.mark.parametrize(
+    "var", ["REDIS_SOCKET_TIMEOUT_SECONDS", "REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS"]
+)
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_non_finite_redis_timeout_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, var: str, value: str
+) -> None:
+    """`nan`/`inf` passavam pelo `value <= 0` (comparação com nan é False).
+
+    `inf` desligava o deadline do pool em silêncio; `nan` ia cru para o
+    `socket_timeout`. Os dois precisam falhar no boot, como o `0`/negativo.
+    """
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize("var", ["RATE_LIMIT_REQUESTS", "RATE_LIMIT_WINDOW_SECONDS"])
 @pytest.mark.parametrize("value", ["0", "-1"])
 def test_non_positive_rate_limit_is_rejected(
