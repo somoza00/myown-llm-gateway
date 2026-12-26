@@ -12,10 +12,11 @@ from typing import cast
 import httpx
 import structlog
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from llm_gateway.core.body_limit import MaxBodySizeMiddleware
 from llm_gateway.core.config import get_settings
@@ -137,12 +138,27 @@ async def _security_headers_middleware(
 
 
 async def _openai_style_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
-    """Normalize HTTPException responses to the OpenAI-compatible {"error": {...}} envelope."""
-    assert isinstance(exc, HTTPException)
+    """Normalize HTTPException responses to the OpenAI-compatible {"error": {...}} envelope.
+
+    Registrado para `StarletteHTTPException` (a classe-mãe): o `HTTPException` do
+    FastAPI herda dela, e o 404 de rota inexistente / 405 de método não permitido
+    é levantado pela PRÓPRIA Starlette com a classe-mãe. Antes, o handler estava
+    registrado só no filho, então esses dois casos caíam no handler default e
+    respondiam `{"detail": "Not Found"}` — fora do envelope `{"error": {...}}`
+    que todo o resto da API fala; um SDK OpenAI-compatible recebia um corpo sem
+    campo `error` e falhava na desserialização em vez de reportar o 404/405.
+    """
+    assert isinstance(exc, StarletteHTTPException)
     detail = exc.detail
-    body = detail if isinstance(detail, dict) and "error" in detail else {
-        "error": {"message": str(detail), "type": "invalid_request_error"}
-    }
+    # `dict(detail)`: o corpo é montado a partir do `detail` da exceção e ganha
+    # o `request_id` abaixo. Sem a cópia, um `detail` que fosse um dict
+    # compartilhado (constante de módulo) passaria a carregar o request_id da
+    # PRIMEIRA requisição — e uma resposta posterior ecoaria o id de outra.
+    body = (
+        dict(detail)
+        if isinstance(detail, dict) and "error" in detail
+        else {"error": {"message": str(detail), "type": "invalid_request_error"}}
+    )
     request_id = structlog.contextvars.get_contextvars().get("request_id")
     if request_id:
         body.setdefault("error", {})["request_id"] = str(request_id)
@@ -238,7 +254,7 @@ def create_app() -> FastAPI:
     )
     app.middleware("http")(_request_id_middleware)
     app.middleware("http")(_security_headers_middleware)
-    app.add_exception_handler(HTTPException, _openai_style_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, _openai_style_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
     # Qualquer exceção NÃO prevista: 500 no mesmo envelope JSON (ver
     # `_internal_error_exception_handler`). Sem isto, o 500 saía como
