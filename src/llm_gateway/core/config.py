@@ -170,6 +170,28 @@ class Settings(BaseSettings):
             )
         return value
 
+    @field_validator("MAX_TOKENS_PER_REQUEST", "CACHE_TTL_SECONDS")
+    @classmethod
+    def _positive_int_tuning(cls, value: int) -> int:
+        """Teto de tokens e TTL de cache precisam ser >= 1.
+
+        `MAX_TOKENS_PER_REQUEST=0` (ou negativo) passa pelo guard do chat
+        (`body.max_tokens is not None and body.max_tokens > limit`): qualquer
+        `max_tokens` explícito vira 400 e a requisição sem o campo recebe
+        `max_tokens=0` e falha no provedor — o gateway inteiro parece fora do
+        ar sem nenhum erro no boot. `CACHE_TTL_SECONDS=0` não desliga o cache:
+        o `SET ... EX 0` do Redis devolve `invalid expire time` (RedisError),
+        que o `services/cache.py` ignora, então todo cache miss passa a chamar
+        o provedor pago com o cache silenciosamente morto. Falhar no boot,
+        como os limites acima, é melhor do que subir sem o que o operador
+        acredita estar valendo.
+        """
+        if value < 1:
+            raise ValueError(
+                "MAX_TOKENS_PER_REQUEST e CACHE_TTL_SECONDS precisam ser maiores ou iguais a 1"
+            )
+        return value
+
 
 @lru_cache
 def get_settings() -> Settings:
