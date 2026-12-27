@@ -106,3 +106,29 @@ def test_rate_limit_one_is_the_lowest_accepted_value(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("RATE_LIMIT_REQUESTS", "1")
     monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "1")
     assert Settings(_env_file=None).RATE_LIMIT_REQUESTS == 1
+
+
+@pytest.mark.parametrize("var", ["MAX_TOKENS_PER_REQUEST", "CACHE_TTL_SECONDS"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_non_positive_tokens_or_cache_ttl_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, var: str, value: str
+) -> None:
+    """`0`/negativo aqui não "desliga": quebra o chat todo ou mata o cache em silêncio.
+
+    `MAX_TOKENS_PER_REQUEST=0` rejeita toda requisição com `max_tokens` explícito
+    e manda `max_tokens=0` nas que omitem o campo; `CACHE_TTL_SECONDS=0` faz o
+    Redis recusar o `SET ... EX 0` e o cache nunca grava. Os dois falham no boot.
+    """
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None)
+
+
+def test_one_is_the_lowest_accepted_tokens_and_cache_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("MAX_TOKENS_PER_REQUEST", "1")
+    monkeypatch.setenv("CACHE_TTL_SECONDS", "1")
+    settings = Settings(_env_file=None)
+    assert settings.MAX_TOKENS_PER_REQUEST == 1
+    assert settings.CACHE_TTL_SECONDS == 1
