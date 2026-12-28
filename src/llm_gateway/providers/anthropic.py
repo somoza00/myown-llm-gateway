@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from llm_gateway.core.exceptions import ProviderError
 from llm_gateway.models.api import (
     ChatMessage,
     ChatRequest,
@@ -150,6 +151,23 @@ class AnthropicProvider(BaseProvider):
             except ValueError:
                 continue
             event_type = event.get("type")
+            if event_type == "error":
+                # A Anthropic manda `{"type": "error", "error": {...}}` (ex.:
+                # `overloaded_error`, `api_error`) como um evento SSE NO MEIO do
+                # stream. Antes ele não casava com nenhum `elif` e era ignorado:
+                # o gerador terminava com `[DONE]`, o cliente recebia um stream
+                # "completo" vazio, o gateway contava a requisição como ok
+                # (usage + cache na resposta vazia). Levantar ProviderError faz
+                # o relay registrar a falha e emitir o evento de erro SSE.
+                error = event.get("error")
+                details = error if isinstance(error, dict) else {}
+                error_type = str(details.get("type", "api_error"))
+                message = str(details.get("message", "")) or "erro no stream do provedor"
+                raise ProviderError(
+                    f"Provider '{self.config.name}' stream error "
+                    f"({error_type}): {message}",
+                    provider=self.config.name,
+                )
             if event_type == "message_start":
                 message = event.get("message", {})
                 chunk_id = message.get("id", chunk_id)

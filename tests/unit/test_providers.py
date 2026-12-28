@@ -453,3 +453,39 @@ async def test_anthropic_omits_response_format() -> None:
     await provider.chat_completion(request)
     sent_payload = json.loads(route.calls[0].request.content)
     assert "response_format" not in sent_payload
+
+
+@respx.mock
+async def test_anthropic_stream_error_event_raises_instead_of_silent_done() -> None:
+    """Evento `error` no meio do stream não pode virar `[DONE]` silencioso.
+
+    A Anthropic sinaliza falha (ex.: `overloaded_error`) como um evento SSE
+    `{"type": "error", ...}`. Antes o adapter ignorava o evento e terminava com
+    `data: [DONE]`, então o cliente recebia um stream "completo" vazio, o
+    gateway gravava usage ok e ainda cacheava a resposta vazia.
+    """
+    sse = (
+        "event: message_start\n"
+        'data: {"type":"message_start","message":{"id":"msg_e1",'
+        '"model":"claude-3-5-sonnet-latest","usage":{"input_tokens":5}}}\n\n'
+        "event: error\n"
+        'data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    )
+    respx.post(ANTHROPIC_URL).mock(
+        return_value=httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+    )
+    provider = make_anthropic_provider()
+    request = ChatRequest(
+        model="claude-3-5-sonnet-latest",
+        messages=[ChatMessage(role="user", content="hi")],
+        stream=True,
+    )
+
+    lines: list[str] = []
+    with pytest.raises(ProviderError, match="overloaded_error"):
+        async for line in provider.stream_chat_completion(request):
+            lines.append(line)
+
+    # O chunk inicial (role) já saiu; o que NÃO pode sair é um [DONE] falso.
+    assert lines, "o stream deveria ter emitido o chunk de abertura antes do erro"
+    assert not any("[DONE]" in line for line in lines)
