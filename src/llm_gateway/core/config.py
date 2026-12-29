@@ -113,6 +113,31 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("GLOBAL_SPEND_LIMIT_USD")
+    @classmethod
+    def _finite_non_negative_spend_limit(cls, value: float | None) -> float | None:
+        """Teto global de gasto precisa ser finito e nao-negativo.
+
+        Antes o valor ia cru para `enforce_spend_cap`, que compara
+        `global_spent >= Decimal(str(GLOBAL_SPEND_LIMIT_USD))` em TODA
+        requisicao de chat:
+        - `nan` faz a comparacao levantar `decimal.InvalidOperation` (nao
+          capturada) e derruba TODA chamada com 500;
+        - negativo faz `spent >= limite` ser sempre verdadeiro (429 em todo
+          trafego, o gateway parece fora do ar);
+        - `inf` nunca e atingido, entao o operador acha que tem teto e o cap
+          esta silenciosamente desligado.
+        Falhar no boot, apontando a variavel, e o mesmo contrato dos demais
+        campos numericos do Settings.
+        """
+        if value is None:
+            return None
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(
+                "GLOBAL_SPEND_LIMIT_USD precisa ser um numero finito e maior ou igual a zero"
+            )
+        return value
+
     @field_validator("ADMIN_API_KEY", mode="before")
     @classmethod
     def _blank_admin_key_means_unset(cls, value: object) -> object:
