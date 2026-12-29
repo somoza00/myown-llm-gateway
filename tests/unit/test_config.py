@@ -30,6 +30,28 @@ def test_numeric_global_spend_limit_is_still_parsed(monkeypatch: pytest.MonkeyPa
     assert Settings(_env_file=None).GLOBAL_SPEND_LIMIT_USD == 12.5
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "-0.01", "-1"])
+def test_invalid_global_spend_limit_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """`nan`/`inf`/negativo quebravam o `enforce_spend_cap` em runtime.
+
+    `nan` fazia `Decimal(spent) >= Decimal('nan')` levantar InvalidOperation
+    (500 em todo chat); negativo rejeitava todo tráfego com 429; `inf` deixava o
+    cap silenciosamente desligado. Mesmo contrato dos outros campos: falha no
+    boot apontando a variável.
+    """
+    monkeypatch.setenv("GLOBAL_SPEND_LIMIT_USD", value)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None)
+
+
+def test_zero_global_spend_limit_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`0` é um cap válido (bloqueia todo gasto); não pode ser rejeitado."""
+    monkeypatch.setenv("GLOBAL_SPEND_LIMIT_USD", "0")
+    assert Settings(_env_file=None).GLOBAL_SPEND_LIMIT_USD == 0.0
+
+
 def test_blank_optional_numeric_does_not_break_other_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
