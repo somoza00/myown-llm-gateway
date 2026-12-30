@@ -22,7 +22,7 @@ from llm_gateway.core.exceptions import (
     ProviderTimeoutError,
 )
 from llm_gateway.core.rate_limiter import check_rate_limit_status
-from llm_gateway.core.security import authenticate_virtual_key
+from llm_gateway.core.security import authenticate_virtual_key, presented_bearer_token
 from llm_gateway.models.api import ChatRequest, ChatResponse, Usage
 from llm_gateway.providers.base import BaseProvider
 from llm_gateway.providers.factory import ProviderRegistry, build_registry
@@ -67,12 +67,9 @@ async def close_registry() -> None:
 
 async def authenticate_request(request: Request) -> int:
     """Extract the Bearer virtual key and resolve it to its api_keys row id."""
-    auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing or invalid API key"
-        )
-    raw_key = auth_header.removeprefix("Bearer ").strip()
+    # Parsing do header num lugar só (`presented_bearer_token`): aceita o esquema
+    # `Bearer` em qualquer caixa (RFC 7235) e não duplica a regra aqui.
+    raw_key = presented_bearer_token(request.headers.get("Authorization"))
     if not raw_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing or invalid API key"

@@ -8,7 +8,12 @@ from types import SimpleNamespace
 import pytest
 
 from llm_gateway.core.exceptions import InvalidVirtualKeyError
-from llm_gateway.core.security import _is_expired, authenticate_virtual_key, hash_key
+from llm_gateway.core.security import (
+    _is_expired,
+    authenticate_virtual_key,
+    hash_key,
+    presented_bearer_token,
+)
 
 
 def _key_record(*, is_active: bool = True, expires_at: datetime | None = None) -> SimpleNamespace:
@@ -76,3 +81,19 @@ def test_is_expired_none_never_expires() -> None:
 def test_hash_key_is_deterministic() -> None:
     assert hash_key("sk-abc") == hash_key("sk-abc")
     assert hash_key("sk-abc") != hash_key("sk-def")
+
+
+def test_presented_bearer_token_accepts_any_scheme_case() -> None:
+    """`auth-scheme` é case-insensitive (RFC 7235 §2.1): `bearer` == `Bearer`."""
+    for header in ("Bearer abc", "bearer abc", "BEARER abc", "BeArEr abc"):
+        assert presented_bearer_token(header) == "abc"
+
+
+def test_presented_bearer_token_trims_the_token() -> None:
+    assert presented_bearer_token("Bearer   abc  ") == "abc"
+
+
+def test_presented_bearer_token_is_empty_without_token() -> None:
+    # Header ausente, vazio, só com o esquema ou com outro esquema → "" (401).
+    for header in (None, "", "Bearer", "Bearer ", "Basic abc", "Token abc", "Bearerx abc"):
+        assert presented_bearer_token(header) == ""

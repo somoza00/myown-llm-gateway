@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from llm_gateway.core.config import get_settings
-from llm_gateway.core.security import hash_key
+from llm_gateway.core.security import hash_key, presented_bearer_token
 from llm_gateway.routers.chat import authenticate_request
 from llm_gateway.storage.database import async_session_factory
 from llm_gateway.storage.orm import ApiKey
@@ -40,13 +40,6 @@ _DEFAULT_KEY_EXPIRY_DAYS = 90
 # responder 400 na validação. A CLI (`--spend-limit-usd`) espelha este mesmo
 # domínio (ver `MAX_SPEND_LIMIT_USD` em `cli.py`).
 MAX_SPEND_LIMIT_USD = 9_999_999_999.99
-
-
-def _presented_bearer(authorization: str | None) -> str:
-    """Extrai o token do header `Authorization: Bearer <token>` (vazio se ausente)."""
-    if not authorization or not authorization.startswith("Bearer "):
-        return ""
-    return authorization.removeprefix("Bearer ").strip()
 
 
 async def require_admin_key(authorization: str | None = Header(default=None)) -> None:
@@ -74,7 +67,7 @@ async def require_admin_key(authorization: str | None = Header(default=None)) ->
                 "criar/revogar chaves via HTTP (ou use o CLI `create-key`)"
             ),
         )
-    presented = _presented_bearer(authorization)
+    presented = presented_bearer_token(authorization)
     # Comparação em bytes e em tempo constante: `compare_digest` com `str` levanta
     # TypeError num caractere não-ASCII (o header chega decodificado em latin-1),
     # e `==` vazaria o comprimento do prefixo correto pelo tempo de resposta.
@@ -105,7 +98,7 @@ async def keys_scope(request: Request) -> int | None:
     """
     admin_key = get_settings().ADMIN_API_KEY
     if admin_key:
-        presented = _presented_bearer(request.headers.get("Authorization"))
+        presented = presented_bearer_token(request.headers.get("Authorization"))
         if presented and hmac.compare_digest(
             presented.encode("utf-8"), admin_key.encode("utf-8")
         ):

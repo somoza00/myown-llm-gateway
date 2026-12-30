@@ -27,12 +27,21 @@ def hash_key(raw_key: str) -> str:
 def presented_bearer_token(authorization: str | None) -> str:
     """Return the token from an `Authorization: Bearer <token>` header ('' when absent).
 
-    Usado por toda rota que aceita o segredo no `Authorization` (chave virtual e
-    `ADMIN_API_KEY`), para que o parsing do header exista num lugar só.
+    Único lugar que lê o header `Authorization` (chave virtual e `ADMIN_API_KEY`).
+
+    O nome do esquema é comparado SEM diferenciar maiúsculas/minúsculas: a RFC
+    7235 §2.1 define `auth-scheme` como case-insensitive, então `Bearer`,
+    `bearer` e `BEARER` valem igual. Antes o `startswith("Bearer ")` recusava com
+    401 um cliente que mandasse o esquema em minúsculas (ou em outra caixa) —
+    credencial correta, header válido, requisição negada. O token é o resto do
+    header (com trim); esquema diferente de `bearer` ou sem token → "".
     """
-    if not authorization or not authorization.startswith("Bearer "):
+    if not authorization:
         return ""
-    return authorization.removeprefix("Bearer ").strip()
+    scheme, _, token = authorization.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    return token.strip()
 
 
 def verify_key_hash(raw_key: str, expected_hash: str) -> bool:
