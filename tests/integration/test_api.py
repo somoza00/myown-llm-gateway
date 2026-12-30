@@ -541,6 +541,21 @@ async def test_models_get_single_404_when_unknown(client, registry, redis_stub, 
     assert resp.json()["error"]["message"] == "model 'no-such-model' not found"
 
 
+async def test_bearer_scheme_is_case_insensitive(client, registry, redis_stub, api_key) -> None:
+    """`Authorization: bearer <chave>` (esquema em qualquer caixa) autentica.
+
+    A RFC 7235 §2.1 define `auth-scheme` como case-insensitive; o parser antigo
+    (`startswith("Bearer ")`) devolvia 401 para credencial e header válidos.
+    """
+    for header in ("bearer test-virt-key", "BEARER test-virt-key", "BeArEr test-virt-key"):
+        resp = await client.get("/v1/models", headers={"Authorization": header})
+        assert resp.status_code == 200, (header, resp.text)
+    # O mesmo parser vale para a visão de operador (`ADMIN_API_KEY`).
+    resp = await client.get("/api/keys", headers={"Authorization": "bearer test-admin-key"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["scope"] == "all"
+
+
 async def test_rate_limit_headers_are_exposed(client, registry, redis_stub, api_key) -> None:
     """Respostas autenticadas carregam X-RateLimit-Limit/Remaining."""
     resp = await client.get("/v1/models", headers=AUTH)
