@@ -384,3 +384,93 @@ async def test_follower_is_released_when_leader_is_cancelled(redis_stub) -> None
         await asyncio.wait_for(follower, timeout=1.0)
     assert provider.calls == 1  # o follower não repetiu a chamada ao provedor
     assert gateway._inflight == {}
+
+
+async def test_cancelled_follower_does_not_break_the_leader(redis_stub) -> None:
+    """Regressão: follower cancelado cancelava o future COMPARTILHADO.
+
+    `await inflight` propaga o cancelamento da task que espera para o Future
+    aguardado. Então um cliente que desconecta (ou o timeout do ASGI) no meio
+    do single-flight cancelava o future de TODOS — e o líder, que tinha a
+    resposta do provedor na mão, estourava `InvalidStateError` no `set_result`
+    e devolvia 500. Com `asyncio.shield` no follower, o cancelamento fica só
+    com quem cancelou.
+    """
+    release = asyncio.Event()
+    provider = SlowStubProvider(make_response(), release=release)
+    registry = ProviderRegistry([provider], httpx.AsyncClient())
+
+    leader = asyncio.create_task(
+        gateway.handle_chat_completion(REQUEST, registry, virtual_key_id=1)
+    )
+    await asyncio.sleep(0)  # líder está dentro da chamada ao provedor
+    follower = asyncio.create_task(
+        gateway.handle_chat_completion(REQUEST, registry, virtual_key_id=1)
+    )
+    await asyncio.sleep(0)  # follower está no `await inflight`
+
+    follower.cancel()  # cliente do follower desconectou
+    with pytest.raises(asyncio.CancelledError):
+        await follower
+
+    release.set()
+    response = await asyncio.wait_for(leader, timeout=1.0)
+    assert response.choices[0].message.content == "ok"
+    assert provider.calls == 1  # o cancelamento do follower não duplicou a chamada
+    assert gateway._inflight == {}
+
+
+async def test_inflight_future_cancelled_by_someone_else_does_not_crash_the_leader(
+    redis_stub,
+) -> None:
+    """Future compartilhado cancelado por fora (shutdown, cancelamento direto):
+    resolver o future vira no-op em vez de `InvalidStateError` → 500 no líder,
+    que já tem a resposta do provedor."""
+    release = asyncio.Event()
+    provider = SlowStubProvider(make_response(), release=release)
+    registry = ProviderRegistry([provider], httpx.AsyncClient())
+
+    leader = asyncio.create_task(
+        gateway.handle_chat_completion(REQUEST, registry, virtual_key_id=1)
+    )
+    await asyncio.sleep(0)
+    key = gateway.cache_service.build_cache_key(REQUEST, namespace=1)
+    gateway._inflight[key].cancel()
+    release.set()
+
+    response = await asyncio.wait_for(leader, timeout=1.0)
+    assert response.choices[0].message.content == "ok"
+    assert gateway._inflight == {}
+
+
+async def test_result_is_resolved_before_the_lock_is_released(redis_stub, monkeypatch) -> None:
+    """Regressão: um cancelamento durante a liberação do lock (no `finally`)
+    propagava antes do `future.set_result` (que ficava DEPOIS do finally) e
+    deixava todo follower coalescido esperando para sempre."""
+
+    async def _cancelled_release(cache_key: str, token: str) -> None:
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(gateway.cache_service, "release_lock", _cancelled_release)
+
+    release = asyncio.Event()
+    provider = SlowStubProvider(make_response(), release=release)
+    registry = ProviderRegistry([provider], httpx.AsyncClient())
+
+    leader = asyncio.create_task(
+        gateway.handle_chat_completion(REQUEST, registry, virtual_key_id=1)
+    )
+    await asyncio.sleep(0)
+    follower = asyncio.create_task(
+        gateway.handle_chat_completion(REQUEST, registry, virtual_key_id=1)
+    )
+    await asyncio.sleep(0)
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await leader
+    # Sem a correção este await nunca retorna (o wait_for estoura em 1s).
+    response = await asyncio.wait_for(follower, timeout=1.0)
+    assert response.choices[0].message.content == "ok"
+    assert provider.calls == 1
+    assert gateway._inflight == {}
