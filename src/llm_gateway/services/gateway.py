@@ -57,6 +57,33 @@ def _record_cache_style_usage(
     _fire_and_forget(persist_usage(record))
 
 
+def _resolve_inflight(
+    future: asyncio.Future[ChatResponse],
+    *,
+    result: ChatResponse | None = None,
+    error: BaseException | None = None,
+) -> None:
+    """Resolve o future compartilhado do single-flight; nunca levanta.
+
+    `set_result`/`set_exception` estouram `InvalidStateError` num future já
+    resolvido ou cancelado — cancelado por fora (shutdown, cancelamento direto
+    do future), esse erro subia do líder como 500 cru mesmo com a resposta do
+    provedor na mão. Sem alguém para notificar, resolver é no-op.
+
+    `future.exception()` marca a exceção como consumida: sem nenhum follower
+    esperando, o asyncio logaria "exception was never retrieved" quando o
+    future fosse coletado.
+    """
+    if future.done():
+        return
+    if error is not None:
+        future.set_exception(error)
+        future.exception()
+        return
+    assert result is not None
+    future.set_result(result)
+
+
 async def handle_chat_completion(
     request: ChatRequest,
     registry: ProviderRegistry,
@@ -79,7 +106,13 @@ async def handle_chat_completion(
 
     inflight = _inflight.get(cache_key)
     if inflight is not None:
-        response = await inflight
+        # `shield`: `await inflight` propaga o cancelamento do follower para o
+        # Future COMPARTILHADO — um cliente que desconecta (ou o timeout do
+        # ASGI) cancelava o future de TODOS e o líder estourava
+        # `InvalidStateError` no `set_result` (o provedor já havia respondido,
+        # e a requisição dele virava 500). Com o shield, o cancelamento fica
+        # com quem cancelou; o future continua sendo do líder.
+        response = await asyncio.shield(inflight)
         _record_cache_style_usage(
             virtual_key_id=virtual_key_id, response=response, started=started
         )
@@ -137,6 +170,12 @@ async def handle_chat_completion(
         # `cache_service.set` engole `RedisError`, portanto gravar antes não
         # muda o desfecho da requisição quando o Redis está fora.
         await cache_service.set(cache_key, response)
+        # Resolve o future AQUI, dentro do try, e não depois do `finally`: um
+        # cancelamento durante a liberação do lock (`release_lock`, no finally)
+        # propagava sem nunca resolver o future, e todo follower coalescido
+        # ficava esperando para sempre — o mesmo buraco que o `except
+        # BaseException` fechou para o cancelamento no meio da chamada.
+        _resolve_inflight(future, result=response)
     except BaseException as exc:
         # `BaseException`, não `Exception`: `CancelledError` não herda de
         # `Exception` (desde o 3.8). Com o `except Exception` de antes, um líder
@@ -148,16 +187,14 @@ async def handle_chat_completion(
         # 502 estruturado (o trabalho upstream realmente não terminou) em vez de
         # deixá-lo pendurado.
         if isinstance(exc, Exception):
-            future.set_exception(exc)
+            _resolve_inflight(future, error=exc)
         else:
-            future.set_exception(
-                ProviderError(
+            _resolve_inflight(
+                future,
+                error=ProviderError(
                     "single-flight leader cancelado antes de responder", provider="gateway"
-                )
+                ),
             )
-        # Mark it retrieved even if no follower ever awaits this future: otherwise
-        # asyncio logs "exception was never retrieved" when it's garbage-collected.
-        future.exception()
         raise
     finally:
         # Remove só o NOSSO future. Um segundo "líder" (lock Redis perdido e o
@@ -168,7 +205,6 @@ async def handle_chat_completion(
             del _inflight[cache_key]
         if lock_token is not None:
             await cache_service.release_lock(cache_key, lock_token)
-    future.set_result(response)
 
     latency_ms = int((time.monotonic() - started) * 1000)
 
