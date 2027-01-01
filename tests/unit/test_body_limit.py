@@ -70,3 +70,23 @@ async def test_app_wires_the_configured_body_limit(monkeypatch) -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post("/v1/chat/completions", content=b"x" * 100)
     assert response.status_code == 413
+
+
+async def test_413_through_the_app_carries_the_request_id(monkeypatch) -> None:
+    """O 413 do middleware sai no mesmo envelope dos demais erros, com request_id.
+
+    O `MaxBodySizeMiddleware` é interno ao de request-id, então o id já está no
+    contexto quando o 413 é montado — antes o corpo era só `{error:{message,type}}`
+    e não havia como correlacionar a resposta com a linha de log da requisição.
+    """
+    monkeypatch.setattr(get_settings(), "MAX_REQUEST_BODY_BYTES", 10)
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/v1/chat/completions", content=b"x" * 100, headers={"X-Request-ID": "cid-413"}
+        )
+    assert response.status_code == 413
+    error = response.json()["error"]
+    assert error["type"] == "invalid_request_error"
+    assert error["request_id"] == "cid-413"
+    assert response.headers["X-Request-ID"] == "cid-413"

@@ -14,7 +14,11 @@ OpenAI-compatible deste gateway (`{"error": {"message", "type"}}`).
 
 from __future__ import annotations
 
+import json
+
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from llm_gateway.core.logging import current_request_id
 
 
 class _BodyTooLarge(Exception):
@@ -62,10 +66,18 @@ class MaxBodySizeMiddleware:
 
 
 async def _send_413(send: Send) -> None:
-    body = (
-        b'{"error":{"message":"Request body too large",'
-        b'"type":"invalid_request_error"}}'
-    )
+    error: dict[str, str] = {
+        "message": "Request body too large",
+        "type": "invalid_request_error",
+    }
+    # Mesmo envelope de erro do resto da API: o `request_id` correlaciona esta
+    # resposta com a linha de log da requisição (o middleware de request-id é
+    # externo a este, então o contexto já está ligado aqui). Fora de um request
+    # (testes do middleware isolado) o campo simplesmente não vai.
+    request_id = current_request_id()
+    if request_id:
+        error["request_id"] = request_id
+    body = json.dumps({"error": error}, separators=(",", ":")).encode("utf-8")
     await send(
         {
             "type": "http.response.start",

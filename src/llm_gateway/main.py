@@ -181,6 +181,14 @@ async def _validation_exception_handler(_request: Request, exc: Exception) -> JS
     error_body: dict[str, str] = {"type": "invalid_request_error", "message": msg}
     if loc:
         error_body["param"] = loc
+    # Mesmo `request_id` que os outros handlers de erro ecoam (`_openai_style_*`
+    # e `_internal_error_*`): é o que liga a resposta 400 à linha de log da
+    # requisição. Sem ele, o caso MAIS comum de erro do cliente (body fora de
+    # faixa, campo malformado) era o único que não dava para correlacionar com
+    # o log do servidor — o DOD pede `{error: {message, type, request_id}}`.
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    if request_id:
+        error_body["request_id"] = str(request_id)
     return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": error_body})
 
 
