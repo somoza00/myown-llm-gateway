@@ -46,3 +46,14 @@ def bind_request_context(**kwargs: Any) -> None:
 def clear_request_context() -> None:
     """Clear any request-scoped context bound via `bind_request_context`."""
     structlog.contextvars.clear_contextvars()
+
+
+def current_request_id() -> str | None:
+    """Return the `request_id` bound to the current request, or None outside one.
+
+    Used by the error paths that build their response body outside the FastAPI
+    exception handlers (e.g. the ASGI body-size middleware) so every error
+    envelope carries the same correlation id the logs stamp.
+    """
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    return str(request_id) if request_id else None

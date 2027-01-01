@@ -659,6 +659,9 @@ async def test_chat_validation_errors_are_openai_style_400(
     error = resp.json()["error"]
     assert error["type"] == "invalid_request_error"
     assert error["message"]
+    # O 400 carrega o mesmo request_id do header/log que os demais erros da API
+    # (antes era o único envelope de erro sem o campo, sem como correlacionar).
+    assert error["request_id"] == resp.headers["X-Request-ID"]
 
 
 async def test_chat_rejects_messages_without_user_role(
