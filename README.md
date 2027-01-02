@@ -253,6 +253,26 @@ Groq, Gemini, DeepSeek, Mistral, Ollama) and enters the cache key, so a prompt
 asked in JSON mode never gets served from a cached plain-text answer. The
 Anthropic adapter has no equivalent field and omits it (like `seed`).
 
+## Dashboard da UI (`/ui`)
+
+A imagem construída por `docker compose up --build` (`make up`) já embute o build
+do `frontend/` (stage `ui-builder` do `Dockerfile`), e o gateway serve esse
+build como estático em **http://localhost:8000/ui** — não há porta extra nem
+serviço à parte. A tela pede uma **chave virtual** (campo `chave virtual
+(Bearer)`, guardada só no `localStorage` do navegador) e mostra a tabela das
+requisições de `GET /api/logs?limit=200` (timestamp, modelo/provedor, total de
+tokens, latência e status), atualizada a cada 10 s.
+
+- Com uma **chave virtual** o painel mostra só as requisições daquela chave
+  (`scope: "own"`) — é a mesma regra que `/api/logs` já aplica na API.
+- Com **`ADMIN_API_KEY`** no mesmo campo (o segredo do gerenciamento de chaves,
+  `Authorization: Bearer`) o painel mostra as requisições de todas as chaves
+  (`scope: "all"`).
+
+O mount só é feito quando o diretório de assets existe (`UI_ASSETS_DIR`, default
+`/app/ui`): rodando fora da imagem (dev local, `pytest`) o `/ui` simplesmente
+não é servido e nada mais muda.
+
 ## 5. Run the tests
 
 The test suite needs no external services (Redis is stubbed, storage runs on a
@@ -276,14 +296,16 @@ src/llm_gateway/
 ├── core/        # settings, exceptions, logging, key hashing, rate limiter
 ├── storage/     # SQLAlchemy engine/ORM (api_keys, usage_logs), Redis client, repositories
 ├── models/      # Pydantic v2 schemas (API, provider config, usage)
-├── providers/   # adapters: OpenAI/Groq, Anthropic, Mistral (chat + SSE streaming)
+├── providers/   # adapters: OpenAI-compatible (OpenAI, Groq, Gemini, DeepSeek, Ollama),
+│                #   Anthropic, Mistral (chat + SSE streaming)
 ├── services/    # gateway orchestrator, cache, router, fallback, metrics, usage, streaming
 ├── routers/     # FastAPI endpoints: /v1/chat/completions, /v1/models, /health(/ready),
 │                #   /metrics, /api/logs, /api/usage/spend, /api/keys
-├── main.py      # app factory, lifespan (open/close connections), uvicorn entry
-└── cli.py       # llm-gateway CLI: serve (default), create-key
+├── main.py      # app factory, lifespan, middlewares (request-id, body limit), /ui mount
+└── cli.py       # llm-gateway CLI: serve (default), create-key, revoke-key, list-keys
 alembic/         # database migrations (run automatically on container start)
 tests/           # unit + integration tests
+frontend/        # UI React/Vite; o build entra na imagem (stage ui-builder) e é servido em /ui
 ```
 
 ## Running without Docker (local development)
